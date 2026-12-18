@@ -28,7 +28,7 @@ class Route(BaseModel):
 
 
 def schema(c):
-    c.executescript("""
+    c.schema("""
     CREATE TABLE IF NOT EXISTS nodes(
         node TEXT, service TEXT, country TEXT, code TEXT, last REAL, ms INTEGER,
         failures INTEGER, start REAL, error TEXT, incident INTEGER,
@@ -37,7 +37,7 @@ def schema(c):
         id TEXT PRIMARY KEY, node TEXT, service TEXT, ts REAL, ok INTEGER, ms INTEGER, error TEXT);
     CREATE INDEX IF NOT EXISTS history ON checks(node, service, ts);
     CREATE TABLE IF NOT EXISTS incidents(
-        id INTEGER PRIMARY KEY, node TEXT, service TEXT, start REAL, end REAL, error TEXT,
+        id INTEGER PRIMARY KEY, node TEXT, service TEXT, start REAL, "end" REAL, error TEXT,
         ack REAL, note TEXT DEFAULT '');
     """)
 
@@ -72,8 +72,8 @@ def process(c, probes, now=None):
         old = c.execute("SELECT * FROM nodes WHERE node=? AND service=?", (p.node,p.service)).fetchone()
         if ts > now+30 or (old and ts < old["last"]):
             continue
-        if not c.execute("INSERT OR IGNORE INTO checks VALUES (?,?,?,?,?,?,?)",
-                         (p.id,p.node,p.service,ts,p.ok,p.ms,p.error)).rowcount:
+        if not c.execute("INSERT INTO checks(id,node,service,ts,ok,ms,error) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING",
+                         (p.id,p.node,p.service,ts,int(p.ok),p.ms,p.error)).rowcount:
             continue
         accepted += 1
         incident = old["incident"] if old else None
@@ -82,16 +82,16 @@ def process(c, probes, now=None):
         reason = "" if p.ok else p.error or "Нет ответа"
         if p.ok:
             if incident:
-                c.execute("UPDATE incidents SET end=? WHERE id=?", (ts,incident))
+                c.execute('UPDATE incidents SET "end"=? WHERE id=?', (ts,incident))
                 messages.append(f"🟢 Снова работает: {label(p)}\nНе работало {int((ts-start)//60)} мин, с {stamp(start)}")
             incident, failures, start = None, 0, None
         else:
             failures += 1
             if not incident and failures >= dest.threshold:
-                incident = c.execute("INSERT INTO incidents(node,service,start,error) VALUES (?,?,?,?)",
-                                     (p.node,p.service,start,reason)).lastrowid
+                incident = c.execute("INSERT INTO incidents(node,service,start,error) VALUES (?,?,?,?) RETURNING id",
+                                     (p.node,p.service,start,reason)).fetchone()[0]
                 messages.append(f"🔴 Не работает: {label(p)}\nС {stamp(start)} (уже {int((ts-start)//60)} мин)\n{reason}")
-        c.execute("INSERT OR REPLACE INTO nodes VALUES (?,?,?,?,?,?,?,?,?,?)",
+        c.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node,service) DO UPDATE SET country=excluded.country, code=excluded.code, last=excluded.last, ms=excluded.ms, failures=excluded.failures, start=excluded.start, error=excluded.error, incident=excluded.incident",
                   (p.node,p.service,p.country,p.code,ts,p.ms,failures,start,reason,incident))
     parts = []
     for msg in messages:
@@ -126,7 +126,7 @@ def overview(c):
                          ("нет свежих данных" if n["stale"] else n["error"][:90]))
     return dict(nodes=nodes, route=dest.model_dump(), summary="\n".join(lines)[:3800],
                 incidents=[dict(x) for x in c.execute("""SELECT i.*,n.country,n.code FROM incidents i
-                    JOIN nodes n USING(node,service) ORDER BY i.end IS NULL DESC,i.start DESC LIMIT 300""")])
+                    JOIN nodes n USING(node,service) ORDER BY i."end" IS NULL DESC,i.start DESC LIMIT 300""")])
 
 
 def seed(c):
@@ -151,5 +151,5 @@ def seed(c):
         t = now-80-i*635
         kind = "payment.failed" if i%7==3 else "subscription.created"
         msg = f"Счёт D-{140-i} · отказ банка" if kind=="payment.failed" else f"Plus · 30 дней · 299 ₽ · заказ D-{140-i}"
-        c.execute("INSERT INTO events VALUES (?,?,?,?)",(f"demo-{i}",kind,msg,t))
+        c.execute("INSERT INTO events(id,kind,message,ts) VALUES (?,?,?,?)",(f"demo-{i}",kind,msg,t))
         queue(c,Route(chat="demo"),("🟠 Отказ оплаты" if kind=="payment.failed" else "🔵 Новая подписка")+"\n"+msg,t)

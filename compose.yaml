@@ -1,0 +1,38 @@
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: pulse
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "pulse", "-d", "pulse"]
+      interval: 3s
+      timeout: 3s
+      retries: 15
+  backend:
+    build: ./backend
+    environment:
+      PGHOST: db
+      PGUSER: pulse
+      PGDATABASE: pulse
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      DATABASE_URL: "dbname=pulse"
+      ADMIN_KEY: ${ADMIN_KEY:?Set ADMIN_KEY in .env}
+      INGEST_KEY: ${INGEST_KEY:?Set INGEST_KEY in .env}
+      BOT_TOKEN: ${BOT_TOKEN:-}
+      SOURCE_URL: ${SOURCE_URL:-}
+      SOURCE_TOKEN: ${SOURCE_TOKEN:-}
+    depends_on:
+      db:
+        condition: service_healthy
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      - backend
+volumes:
+  pgdata:

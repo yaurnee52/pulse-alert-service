@@ -6,23 +6,25 @@ from unittest.mock import patch
 
 import httpx
 from fastapi.testclient import TestClient
-import app
-import source
+from backend import config, source, service, integrations
+from backend.app import app
+from backend.db import db
+from backend.models import Event
 
 
 class Tests(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.NamedTemporaryFile(dir=app.ROOT, delete=False)
+        tmp = tempfile.NamedTemporaryFile(dir=config.ROOT, delete=False)
         tmp.close()
         self.addCleanup(Path(tmp.name).unlink)
         self.addCleanup(Path(tmp.name).with_suffix(".demo.db").unlink, missing_ok=True)
-        self.enterContext(patch.multiple(app, DB=Path(tmp.name), BOT="", SOURCE=""))
-        self.client = self.enterContext(TestClient(app.app))
-        self.client.headers["Authorization"] = "Bearer " + app.ADMIN
+        self.enterContext(patch.multiple(config, DB=Path(tmp.name), BOT="", SOURCE=""))
+        self.client = self.enterContext(TestClient(app))
+        self.client.headers["Authorization"] = "Bearer " + config.ADMIN
 
     def test_keys(self):
         self.assertEqual(self.client.get("/dashboard", headers={"Authorization":"Bearer wrong"}).status_code,403)
-        self.client.headers["Authorization"] = "Bearer " + app.INGEST
+        self.client.headers["Authorization"] = "Bearer " + config.INGEST
         self.assertEqual(self.client.get("/dashboard").status_code,403)
         event = dict(id="1", kind="connection.error", message="test")
         for expected in [1,0]:
@@ -37,10 +39,10 @@ class Tests(unittest.TestCase):
     def test_rules(self):
         rule = dict(name="test",kind="custom",chat="demo",count=2,seconds=10,level="info")
         rid = self.client.post("/rules",json=rule).json()["id"]
-        with patch("app.time.time", side_effect=[100, 115, 116, 117]):
+        with patch("backend.service.time.time", side_effect=[100, 115, 116, 117]):
             for n, expected in enumerate([0,0,1,0]):
-                e = app.Event(id=str(n),kind="custom",message="test")
-                self.assertEqual(app.record([e])["alerts"],expected)
+                e = Event(id=str(n),kind="custom",message="test")
+                self.assertEqual(service.record([e])["alerts"],expected)
         rule["enabled"] = False
         url = f"/rules/{rid}"
         self.assertEqual(self.client.put(url,json=rule).status_code,200)
@@ -49,9 +51,9 @@ class Tests(unittest.TestCase):
     def test_backend(self):
         async def run():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=source.app)) as client:
-                self.assertEqual((await app.poll(client))["alerts"],2)
-                self.assertEqual((await app.poll(client))["accepted"],0)
-        with patch.multiple(app,SOURCE="http://127.0.0.1:8010/logs",TOKEN="sample-local"):
+                self.assertEqual((await integrations.poll(client))["alerts"],2)
+                self.assertEqual((await integrations.poll(client))["accepted"],0)
+        with patch.multiple(config,SOURCE="http://127.0.0.1:8010/logs",TOKEN="sample-local"):
             asyncio.run(run())
 
     def test_telegram(self):
@@ -66,13 +68,13 @@ class Tests(unittest.TestCase):
         async def run():
             async with httpx.AsyncClient(transport=httpx.MockTransport(telegram)) as client:
                 for state in ["pending","sent"]:
-                    await app.deliver(client)
-                    with app.db() as c:
+                    await integrations.deliver(client)
+                    with db() as c:
                         self.assertEqual(c.execute("SELECT state FROM alerts").fetchone()[0],state)
-        with patch.object(app,"BOT","fake"):
+        with patch.object(config,"BOT","fake"):
             self.client.post("/rules",json=dict(name="test",kind="test",chat="-100123",
                              count=1,seconds=10,topic=7,level="info"))
-            app.record([app.Event(id="t",kind="test",message="Hi")])
+            service.record([Event(id="t",kind="test",message="Hi")])
             asyncio.run(run())
 
 

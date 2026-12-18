@@ -11,5 +11,5 @@ if __name__ == "__main__":
                           "\nINGEST_KEY=" + secrets.token_urlsafe(24) +
                           "\nBOT_TOKEN=\nSOURCE_TOKEN=\nSOURCE_URL=\n", encoding="utf-8")
     print("Admin key:", dotenv_values(config).get("ADMIN_KEY") or "see below")
-    print("Open http://127.0.0.1:8000")
-    uvicorn.run("app:app", host="127.0.0.1", port=8000)
+    print("API docs: http://127.0.0.1:8000/api/docs")
+    uvicorn.run("backend.app:app", host="127.0.0.1", port=8000, root_path="/api")
